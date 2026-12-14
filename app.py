@@ -308,15 +308,13 @@ def select_solar_calendar_date(solar_date):
   st.session_state.calendar_day = solar_date.day
 
 
-def select_lunar_calendar_day(lunar_day):
-  st.session_state.lunar_calendar_selected_day = lunar_day
-  st.session_state.lunar_calendar_day_dropdown = lunar_day
-
-
-def sync_lunar_calendar_day():
-  st.session_state.lunar_calendar_selected_day = (
-      st.session_state.lunar_calendar_day_dropdown
+def select_lunar_calendar_solar_date(solar_date):
+  day_obj = sxtwl.fromSolar(solar_date.year, solar_date.month, solar_date.day)
+  st.session_state.lunar_calendar_roc_year = (
+      day_obj.getLunarYear() - ROC_YEAR_OFFSET
   )
+  st.session_state.lunar_calendar_month = day_obj.getLunarMonth()
+  st.session_state.lunar_calendar_day_selection = day_obj.getLunarDay()
 
 
 def render_date_conversion(
@@ -951,7 +949,7 @@ if app_mode == "一、 萬年曆與個人提醒":
             overflow-wrap: anywhere;
           }}
           .st-key-calendar_month_grid .lunar-label,
-          .st-key-lunar_calendar_month_grid .solar-date-label {{
+          .st-key-lunar_calendar_month_grid .lunar-label {{
             font-size: {0.55 * calendar_text_zoom:.2f}rem !important;
             line-height: {0.75 * calendar_text_zoom:.2f}rem !important;
             overflow-wrap: normal !important;
@@ -1164,13 +1162,18 @@ if app_mode == "一、 萬年曆與個人提醒":
         )
         else 1
     )
+    initial_lunar_day = st.session_state.get(
+        "lunar_calendar_selected_day", default_lunar_day
+    )
+    st.session_state.setdefault(
+        "lunar_calendar_day_selection", initial_lunar_day
+    )
     if (
-        st.session_state.get("lunar_calendar_selected_day", 0)
+        st.session_state.lunar_calendar_day_selection
         not in range(1, len(lunar_month_solar_dates) + 1)
     ):
-      st.session_state.lunar_calendar_selected_day = default_lunar_day
-    selected_lunar_day = st.session_state.lunar_calendar_selected_day
-    st.session_state.lunar_calendar_day_dropdown = selected_lunar_day
+      st.session_state.lunar_calendar_day_selection = default_lunar_day
+    selected_lunar_day = st.session_state.lunar_calendar_day_selection
     selected_solar_date = lunar_month_solar_dates[selected_lunar_day - 1]
     lunar_month_label = (
         f"閏{month_cn[lunar_month - 1]}月"
@@ -1192,8 +1195,7 @@ if app_mode == "一、 萬年曆與個人提醒":
             today_lunar_year - ROC_YEAR_OFFSET
         )
         st.session_state.lunar_calendar_month = today_lunar_month
-        st.session_state.lunar_calendar_selected_day = today_lunar_day
-        st.session_state.lunar_calendar_day_dropdown = today_lunar_day
+        st.session_state.lunar_calendar_day_selection = today_lunar_day
         st.rerun()
 
     st.session_state.setdefault("calendar_text_zoom", 1.0)
@@ -1227,8 +1229,7 @@ if app_mode == "一、 萬年曆與個人提醒":
             "選擇農曆日期",
             options=range(1, len(lunar_month_solar_dates) + 1),
             format_func=lambda day: f"{get_lunar_day_label(day)}日",
-            key="lunar_calendar_day_dropdown",
-            on_change=sync_lunar_calendar_day,
+            key="lunar_calendar_day_selection",
             label_visibility="collapsed",
         )
 
@@ -1256,15 +1257,11 @@ if app_mode == "一、 萬年曆與個人提醒":
       calendar_text_zoom = st.session_state.calendar_text_zoom
       st.caption(f"文字大小：{round(calendar_text_zoom * 100)}%")
 
-    first_weekday = (lunar_month_solar_dates[0].weekday() + 1) % 7
-    calendar_cells = [0] * first_weekday + list(
-        range(1, len(lunar_month_solar_dates) + 1)
-    )
-    calendar_cells.extend([0] * ((-len(calendar_cells)) % 7))
-    lunar_month_weeks = [
-        calendar_cells[index:index + 7]
-        for index in range(0, len(calendar_cells), 7)
-    ]
+    lunar_solar_year = selected_solar_date.year
+    lunar_solar_month = selected_solar_date.month
+    lunar_solar_month_weeks = calendar.Calendar(
+        firstweekday=calendar.SUNDAY
+    ).monthdayscalendar(lunar_solar_year, lunar_solar_month)
     with st.container(key="lunar_calendar_month_grid"):
       weekdays = st.columns(7)
       for column, weekday in zip(
@@ -1276,14 +1273,17 @@ if app_mode == "一、 萬年曆與個人提醒":
         )
 
       solar_terms_in_lunar_month = []
-      for week in lunar_month_weeks:
+      for week in lunar_solar_month_weeks:
         day_columns = st.columns(7)
-        for column, lunar_day in zip(day_columns, week):
-          if lunar_day == 0:
+        for column, solar_day in zip(day_columns, week):
+          if solar_day == 0:
             continue
-          solar_date = lunar_month_solar_dates[lunar_day - 1]
+          solar_date = date(lunar_solar_year, lunar_solar_month, solar_day)
           solar_day_obj = sxtwl.fromSolar(
               solar_date.year, solar_date.month, solar_date.day
+          )
+          lunar_day_label = get_lunar_day_label(
+              solar_day_obj.getLunarDay()
           )
           solar_term = get_solar_term(solar_day_obj)
           if solar_term:
@@ -1292,24 +1292,24 @@ if app_mode == "一、 萬年曆與個人提醒":
             )
           with column:
             st.button(
-                str(lunar_day),
+                str(solar_day),
                 key=(
-                    f"lunar-calendar-day-{lunar_year}-"
-                    f"{lunar_month_value}-{lunar_day}"
+                    f"lunar-calendar-solar-day-{lunar_solar_year}-"
+                    f"{lunar_solar_month}-{solar_day}"
                 ),
                 type=(
                     "primary"
-                    if lunar_day == selected_lunar_day
+                    if solar_date == selected_solar_date
                     else "secondary"
                 ),
                 use_container_width=True,
-                on_click=select_lunar_calendar_day,
-                args=(lunar_day,),
+                on_click=select_lunar_calendar_solar_date,
+                args=(solar_date,),
             )
             st.markdown(
-                f"<div class='solar-date-label' style='text-align:center;"
+                f"<div class='lunar-label' style='text-align:center;"
                 f"font-size:0.75rem;line-height:1;margin-top:-0.25rem'>"
-                f"國曆 {solar_date.month}/{solar_date.day}</div>",
+                f"{lunar_day_label}</div>",
                 unsafe_allow_html=True,
             )
             if solar_term:
